@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Check dependency sources
+        run: |
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const lock = require('./package-lock.json');
+          for (const [path, pkg] of Object.entries(lock.packages)) {
+            if (!path) continue;
+            assert.equal(new URL(pkg.resolved).origin, 'https://registry.npmjs.org', path);
+            assert.ok(pkg.integrity, path);
+          }
+          NODE
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - name: Check npm package contents
+        run: |
+          npm pack --ignore-scripts --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/pack.json"
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const [pkg] = require(process.env.RUNNER_TEMP + '/pack.json');
+          assert.deepEqual(pkg.files.map(file => file.path).sort(),
+            ['LICENSE', 'README.md', 'index.js', 'package.json', 'src/index.js']);
+          NODE
+      - run: npm audit --omit=dev --audit-level=high
